@@ -216,12 +216,12 @@ def hero(days, today, t):
         for i, part in enumerate(label.split(", ")):
             body.append(text(x, 577 + i * 17, part, 13.5, t["soft"]))
     desc = "; ".join(f"{v} {l}" for v, l in stats)
-    return card(640, f"{WORD} Hirwa Alain Fabrice's year in contributions", desc, t, "".join(body))
+    return card(640, f"{WORD} My year in contributions", desc, t, "".join(body))
 
 
 if __name__ == "__main__":
     days = fetch()
     today = max(d for d in days if d <= datetime.now(timezone(timedelta(hours=2))).date())  # Kigali time
     OUT.mkdir(exist_ok=True)
-    (OUT / "hero.svg").write_text(hero(days, today, THEME))
+    (OUT / "relentless.svg").write_text(hero(days, today, THEME))
     print(f"{sum(days.values())} contributions, up to {today}")
