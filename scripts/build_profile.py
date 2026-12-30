@@ -1,16 +1,12 @@
 #!/usr/bin/env python3
-"""Draws the 3D profile cards from live GitHub data. Standard library only.
+"""Draws the animated 3D profile card from live GitHub data. Standard library only.
 
   METRICS_TOKEN=<token> python3 scripts/build_profile.py
-
-Counts the repos I own plus team repos I have commits in, forks excluded, and only
-my own commits. Private and team repos are never named.
 """
 import json
 import math
 import os
 import urllib.request
-from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
 from datetime import date, datetime, timedelta, timezone
 from html import escape
@@ -23,23 +19,14 @@ MOTTO = "Keep learning. Keep going. Don't quit."
 OUT = Path(__file__).resolve().parent.parent / "assets"
 W = 840
 
-THEMES = {
-    "dark": dict(
-        sky=("#0b1626", "#17323a"), orb="#f3e3bd", ink="#f4ecdc", soft="#a9bdb9", line="#35504f",
-        ramp=["#1d3b3b", "#1f5a45", "#2c8255", "#57ad63", "#a8d977"],
-        face="#f7eedb", top="#d8573a", side="#8e2f20", surface="#10201f",
-        lang=["#338ced", "#d28e05", "#00a888", "#e24d8b", "#0aac23", "#eb6263", "#e76624", "#9887ef"], grey="#7f918e", none="#4d615f",
-        band=("#0a1212", "#f4ecdc", "#b8412a")),
-    "light": dict(
-        sky=("#cfe3e4", "#fbe6c6"), orb="#f08a4b", ink="#1c2321", soft="#4d5b57", line="#c9c2ae",
-        ramp=["#dcdcbf", "#a5cb8b", "#62a565", "#2f7c50", "#14523c"],
-        face="#1f1b18", top="#d8573a", side="#96321f", surface="#fbf6ea",
-        lang=["#257de0", "#f2a600", "#00b894", "#ee7fac", "#008a17", "#ec4647", "#f47230", "#6a4ce2"], grey="#8b938f", none="#bcbfb2",
-        band=("#1f1b18", "#fbf6ea", "#b8412a")),
-}
+THEME = dict(
+    sky=("#cfe3e4", "#fbe6c6"), orb="#f08a4b", ink="#1c2321", soft="#4d5b57",
+    ramp=["#dcdcbf", "#a5cb8b", "#62a565", "#2f7c50", "#14523c"],
+    face="#1f1b18", top="#d8573a", side="#96321f",
+    band=("#1f1b18", "#fbf6ea", "#b8412a"))
 
-# A language keeps its colour whatever its rank; anything else is drawn as "Other".
-LANGS = ["Java", "JavaScript", "HTML", "TypeScript", "Python", "CSS", "Rust", "C#"]
+# Every 3 seconds something moves: a wave through the hills, then the letters jump.
+CYCLE = 6  # seconds for one hills + letters round
 
 # Hand-drawn letters: rings of (x, y) with y up, 10 units tall. A second ring is a hole.
 GLYPHS = {
@@ -76,33 +63,11 @@ def fetch_year(year):
             for week in cal["contributionsCollection"]["contributionCalendar"]["weeks"] for d in week["contributionDays"]}
 
 
-def fetch_repos(uid, affiliations):
-    repos, cursor = [], None
-    while True:
-        page = gql("""query($l:String!,$c:String,$u:ID!,$a:[RepositoryAffiliation]){user(login:$l){
-            repositories(first:20,after:$c,ownerAffiliations:$a,isFork:false){
-            pageInfo{hasNextPage endCursor} nodes{isPrivate owner{login}
-              languages(first:50,orderBy:{field:SIZE,direction:DESC}){edges{size node{name}}}
-              defaultBranchRef{target{... on Commit{history(author:{id:$u}){totalCount}}}}}}}}""",
-                   l=LOGIN, c=cursor, u=uid, a=affiliations)["repositories"]
-        for r in page["nodes"]:
-            langs = {e["node"]["name"]: e["size"] for e in r["languages"]["edges"]}
-            ref = r["defaultBranchRef"]
-            repos.append(dict(private=r["isPrivate"], team=r["owner"]["login"] != LOGIN, langs=langs,
-                              main=next(iter(langs), None), commits=ref["target"]["history"]["totalCount"] if ref else 0))
-        if not page["pageInfo"]["hasNextPage"]:
-            return [r for r in repos if r["commits"] or not r["team"]]
-        cursor = page["pageInfo"]["endCursor"]
-
-
 def fetch():
-    me = gql("query($l:String!){user(login:$l){id createdAt}}", l=LOGIN)
+    created = gql("query($l:String!){user(login:$l){createdAt}}", l=LOGIN)["createdAt"]
     with ThreadPoolExecutor(4) as pool:
-        own = pool.submit(fetch_repos, me["id"], ["OWNER"])
-        team = pool.submit(fetch_repos, me["id"], ["COLLABORATOR", "ORGANIZATION_MEMBER"])
-        years = pool.map(fetch_year, range(int(me["createdAt"][:4]), datetime.now(timezone.utc).year + 1))
-        days = {d: n for year in years for d, n in year.items()}
-        return days, own.result() + team.result()
+        years = pool.map(fetch_year, range(int(created[:4]), datetime.now(timezone.utc).year + 1))
+        return {d: n for year in years for d, n in year.items()}
 
 
 def streaks(days, today):
@@ -169,7 +134,7 @@ def lettering(word, x, y, width, wv, dv, depth, t):
                     quad = [p, q, (q[0] + off[0], q[1] + off[1]), (p[0] + off[0], p[1] + off[1])]
                     sides.append((p[1] + q[1], poly(quad, t["top"] if abs(ex) > abs(ey) else t["side"])))
         face = "".join("M" + "L".join(f"{a:.1f} {b:.1f}" for a, b in ring) + "Z" for ring in rings)
-        out.append(f'<g class="up" style="animation-delay:{.5 + i * .07:.2f}s">' + "".join(s for _, s in sorted(sides, reverse=True))
+        out.append(f'<g class="letter" style="animation-delay:{.5 + i * .07:.2f}s,{2 + CYCLE / 2 + i * .1:.2f}s">' + "".join(s for _, s in sorted(sides, reverse=True))
                    + f'<path d="{face}" fill="{t["face"]}" fill-rule="evenodd"/></g>')
         u += adv + gap
     return "".join(reversed(out))
@@ -178,27 +143,35 @@ def lettering(word, x, y, width, wv, dv, depth, t):
 def band(y, t):
     """Imigongo-style zigzag border."""
     dark, pale, red = t["band"]
-    out = [f'<rect y="{y}" width="{W}" height="24" fill="{dark}"/>']
-    for x in range(0, W, 24):
+    out = [f'<rect y="{y}" width="{W}" height="24" fill="{dark}"/><g class="band">']
+    for x in range(-24, W, 24):
         out.append(poly([(x, y + 24), (x + 12, y + 2), (x + 24, y + 24)], pale))
         out.append(poly([(x + 4, y + 24), (x + 12, y + 9), (x + 20, y + 24)], red))
         out.append(poly([(x + 8.5, y + 24), (x + 12, y + 17), (x + 15.5, y + 24)], dark))
-    return "".join(out)
+    return "".join(out) + "</g>"
 
 
-def card(h, title, desc, t, body, bg):
+def card(h, title, desc, t, body):
     return f"""<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {W} {h}" width="{W}" height="{h}" role="img" aria-labelledby="t d">
 <title id="t">{escape(title)}</title><desc id="d">{escape(desc)}</desc>
 <style>text{{font-family:"Avenir Next","Segoe UI",Ubuntu,"Helvetica Neue",sans-serif;font-variant-numeric:tabular-nums}}
-.up{{animation:up .7s cubic-bezier(.2,.8,.3,1) both}}@keyframes up{{from{{opacity:0;transform:translateY(26px)}}}}
-@media(prefers-reduced-motion:reduce){{.up{{animation:none}}}}</style>
+.week{{animation:up .7s cubic-bezier(.2,.8,.3,1) both,wave {CYCLE}s ease-in-out infinite}}
+.letter{{animation:up .7s cubic-bezier(.2,.8,.3,1) both,jump {CYCLE}s ease-in-out infinite}}
+.glow{{transform-origin:690px 92px;animation:glow {CYCLE / 2:g}s ease-out infinite}}
+.band{{animation:slide {CYCLE / 2:g}s linear infinite}}
+@keyframes up{{from{{opacity:0;transform:translateY(26px)}}}}
+@keyframes wave{{0%,14%,100%{{transform:none}}7%{{transform:translateY(-26px)}}}}
+@keyframes jump{{0%,14%,100%{{transform:none}}6%{{transform:translateY(-22px)}}11%{{transform:translateY(3px)}}}}
+@keyframes glow{{from{{opacity:.45;transform:scale(1)}}to{{opacity:0;transform:scale(1.7)}}}}
+@keyframes slide{{to{{transform:translateX(24px)}}}}
+@media(prefers-reduced-motion:reduce){{.week,.letter,.glow,.band{{animation:none}}.glow{{opacity:0}}}}</style>
 <defs><linearGradient id="sky" x2="0" y2="1"><stop stop-color="{t['sky'][0]}"/><stop offset="1" stop-color="{t['sky'][1]}"/></linearGradient>
 <clipPath id="c"><rect width="{W}" height="{h}" rx="14"/></clipPath></defs>
-<g clip-path="url(#c)"><rect width="{W}" height="{h}" fill="{bg}"/>{body}{band(h - 24, t)}</g></svg>
+<g clip-path="url(#c)"><rect width="{W}" height="{h}" fill="url(#sky)"/>{body}{band(h - 24, t)}</g></svg>
 """
 
 
-def hero(days, repos, today, t):
+def hero(days, today, t):
     start = today - timedelta(364)
     start -= timedelta((start.weekday() + 1) % 7)  # weeks start on Sunday, as on GitHub
     window = {d: n for d, n in days.items() if start <= d <= today}
@@ -206,7 +179,7 @@ def hero(days, repos, today, t):
     wv, dv, ox, oy = (13.2, -3.1), (6.2, 6.6), 44, 432
     cell_w, cell_d = (wv[0] * .86, wv[1] * .86), (dv[0] * .86, dv[1] * .86)
 
-    body = [f'<circle cx="690" cy="92" r="46" fill="{t["orb"]}"/>']
+    body = [f'<circle class="glow" cx="690" cy="92" r="46" fill="{t["orb"]}"/><circle cx="690" cy="92" r="46" fill="{t["orb"]}"/>']
     body.append(text(44, 62, "Hirwa Alain Fabrice", 30, t["ink"], 700))
     body.append(text(44, 102, INTRO, 18, t["soft"]))
     body.append(text(44, 131, MOTTO, 20, t["ink"], 600))
@@ -222,7 +195,7 @@ def hero(days, repos, today, t):
             level = math.sqrt(n / peak)
             color = t["ramp"][0] if n == 0 else t["ramp"][min(4, 1 + int(level * 4))]
             blocks.append(block(ox + w * wv[0] + d * dv[0], oy + w * wv[1] + d * dv[1], cell_w, cell_d, 2 + level * 74, color))
-        body.append(f'<g class="up" style="animation-delay:{w * .015:.2f}s">{"".join(blocks)}</g>')
+        body.append(f'<g class="week" style="animation-delay:{w * .015:.2f}s,{2 + w * .035:.2f}s">{"".join(blocks)}</g>')
 
     # Month names along the front edge.
     last = None
@@ -244,69 +217,12 @@ def hero(days, repos, today, t):
         for i, part in enumerate(label.split(", ")):
             body.append(text(x, 577 + i * 17, part, 13.5, t["soft"]))
     desc = "; ".join(f"{v} {l}" for v, l in stats)
-    return card(640, f"{WORD} Hirwa Alain Fabrice's year in contributions", desc, t, "".join(body), "url(#sky)")
-
-
-def repo_card(repos, t):
-    counts = Counter(r["main"] for r in repos if r["main"])
-    size = Counter()
-    for r in repos:
-        size.update(r["langs"])
-    color = dict(zip(LANGS, t["lang"]))
-    top = sorted((n for n in LANGS if counts[n]), key=lambda n: (-counts[n], -size[n]))[:7]
-    rows = [(n, color[n], [r for r in repos if r["main"] == n]) for n in top]
-    rows.append(("Other", t["grey"], [r for r in repos if r["main"] and r["main"] not in top]))
-    rows.append(("No code", t["none"], [r for r in repos if not r["main"]]))
-    rows = [r for r in rows if r[2]]
-
-    widest = max(len(r[2]) for r in rows)
-    peak = max(r["commits"] for r in repos) or 1
-    step = min(34, 540 / widest)
-    wv, dv = (step, -step * .235), (20, 26)
-    cell_w, cell_d = (wv[0] * .78, wv[1] * .78), (dv[0] * .55, dv[1] * .55)
-    ox, oy = 128, 330
-    body = [text(44, 62, f"{len(repos)} repos, one block each", 30, t["ink"], 700),
-            text(44, 90, "Rows are the main language.", 16, t["soft"]),
-            text(44, 111, "Taller means more commits by me.", 16, t["soft"])]
-    for i, (name, col, items) in enumerate(rows):
-        x0, y0 = ox + i * dv[0], oy + i * dv[1]
-        body.append(text(x0 - 8, y0 + 14, f"{name}  {len(items)}", 14, t["ink"], 600, "end"))
-        items = sorted(items, key=lambda r: r["commits"])
-        for j in reversed(range(len(items))):
-            h = 4 + math.sqrt(items[j]["commits"] / peak) * 72
-            body.append(f'<g class="up" style="animation-delay:{i * .08 + j * .02:.2f}s">'
-                        + block(x0 + j * wv[0], y0 + j * wv[1], cell_w, cell_d, h, col) + "</g>")
-
-    facts = [(f"{sum(r['commits'] for r in repos):,}", "my commits"), (f"{len(size)}", "languages"),
-             (f"{sum(r['team'] for r in repos)}", "team repos"),
-             (f"{sum(r['private'] for r in repos)}", "private repos")]
-    for x, (value, label) in zip((530, 612, 700, 796), facts):
-        body.append(text(x, 62, value, 30, t["ink"], 700, "end"))
-        body.append(text(x, 84, label, 13.5, t["soft"], 400, "end"))
-
-    # Share of all code, by size.
-    total = sum(size.values()) or 1
-    share = [(n, color[n], size[n] / total) for n in sorted(LANGS, key=lambda n: -size[n])[:7]]
-    share.append(("Other", t["grey"], 1 - sum(s for *_, s in share)))
-    body.append(text(44, 604, "Languages in these repos, by code size", 16, t["ink"], 600))
-    x, usable = 44, 752 - 2 * (len(share) - 1)
-    for name, col, s in share:
-        body.append(f'<rect x="{x:.1f}" y="618" width="{max(1, s * usable):.1f}" height="16" fill="{col}"/>')
-        x += s * usable + 2
-    slot = 752 / len(share)
-    for i, (name, col, s) in enumerate(share):
-        body.append(f'<rect x="{44 + i * slot:.1f}" y="651" width="10" height="10" fill="{col}"/>')
-        body.append(text(59 + i * slot, 661, name, 13.5, t["ink"], 600))
-        body.append(text(59 + i * slot, 679, f"{s:.0%}" if s >= .005 else "<1%", 13.5, t["soft"]))
-    desc = "; ".join(f"{n}: {len(items)} repos" for n, _, items in rows)
-    return card(722, f"All {len(repos)} repositories by main language", desc, t, "".join(body), t["surface"])
+    return card(640, f"{WORD} Hirwa Alain Fabrice's year in contributions", desc, t, "".join(body))
 
 
 if __name__ == "__main__":
-    days, repos = fetch()
+    days = fetch()
     today = max(d for d in days if d <= datetime.now(timezone(timedelta(hours=2))).date())  # Kigali time
     OUT.mkdir(exist_ok=True)
-    for name, theme in THEMES.items():
-        (OUT / f"hero-{name}.svg").write_text(hero(days, repos, today, theme))
-        (OUT / f"repos-{name}.svg").write_text(repo_card(repos, theme))
-    print(f"{len(repos)} repos, {sum(days.values())} contributions, up to {today}")
+    (OUT / "hero.svg").write_text(hero(days, today, THEME))
+    print(f"{sum(days.values())} contributions, up to {today}")

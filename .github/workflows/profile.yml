@@ -1,4 +1,4 @@
-name: Profile cards
+name: Profile card
 
 on:
   schedule:
@@ -18,7 +18,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
-      - name: Draw the cards from live data
+      - name: Draw the card from live data
         run: python3 scripts/build_profile.py
         env:
           METRICS_TOKEN: ${{ secrets.METRICS_TOKEN }}
@@ -28,6 +28,6 @@ jobs:
           git diff --cached --quiet && exit 0
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git commit -m "Update profile cards"
+          git commit -m "Update profile card"
           git pull --rebase
           git push
