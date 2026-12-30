@@ -180,9 +180,8 @@ def hero(days, today, t):
     cell_w, cell_d = (wv[0] * .86, wv[1] * .86), (dv[0] * .86, dv[1] * .86)
 
     body = [f'<circle class="glow" cx="690" cy="92" r="46" fill="{t["orb"]}"/><circle cx="690" cy="92" r="46" fill="{t["orb"]}"/>']
-    body.append(text(44, 62, "Hirwa Alain Fabrice", 30, t["ink"], 700))
-    body.append(text(44, 102, INTRO, 18, t["soft"]))
-    body.append(text(44, 131, MOTTO, 20, t["ink"], 600))
+    body.append(text(44, 62, INTRO, 20, t["soft"]))
+    body.append(text(44, 94, MOTTO, 25, t["ink"], 700))
     body.append(lettering(WORD, 58, 342, 706, wv, dv, 17, t))
 
     n_weeks = (today - start).days // 7 + 1
